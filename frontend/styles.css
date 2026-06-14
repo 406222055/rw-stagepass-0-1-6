@@ -352,6 +352,210 @@ textarea:focus {
   gap: 8px;
 }
 
+.channel-section {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+
+.channel-list {
+  display: grid;
+  gap: 8px;
+}
+
+.channel-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px 12px;
+  background: #fff;
+}
+
+.channel-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.channel-info strong {
+  font-size: 14px;
+}
+
+.channel-fee {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 2px 8px;
+  background: #e8f2ee;
+  color: var(--primary-dark);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.channel-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.channel-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.channel-actions .secondary-btn,
+.channel-actions .danger-btn {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.channel-details {
+  margin: 10px 0;
+}
+
+.channel-details summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--primary);
+  margin-bottom: 8px;
+}
+
+.breakdown-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.breakdown-table th,
+.breakdown-table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.breakdown-table th {
+  color: var(--muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.breakdown-table td {
+  white-space: nowrap;
+}
+
+.breakdown-header {
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.breakdown-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.breakdown-total {
+  background: var(--surface-alt);
+  font-weight: 600;
+}
+
+.breakdown-total td {
+  border-top: 2px solid var(--line);
+}
+
+.archive-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 4px;
+  background: #e6f0ec;
+  color: var(--primary-dark);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.preview-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 4px;
+  background: #fff3cd;
+  color: var(--warning);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.settle-summary {
+  display: grid;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px 12px;
+  background: var(--surface-alt);
+}
+
+.settle-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+}
+
+.settle-row span {
+  color: var(--muted);
+}
+
+.settle-row strong {
+  font-size: 14px;
+}
+
+.settle-total {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  margin-top: 2px;
+}
+
+.settle-total strong {
+  color: var(--primary-dark);
+  font-size: 16px;
+}
+
+.settlement-list {
+  display: grid;
+  gap: 12px;
+}
+
+.settlement-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px;
+  background: #fff;
+}
+
+.settlement-card h3 {
+  font-size: 15px;
+  margin-bottom: 6px;
+}
+
+.settlement-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
 dialog {
   width: min(520px, calc(100% - 28px));
   border: 1px solid var(--line);
@@ -386,6 +590,32 @@ menu {
   gap: 8px;
   padding: 0;
   margin: 16px 0 0;
+}
+
+.dialog-warning {
+  background: #fff8e6;
+  border: 1px solid #ffe08a;
+  border-radius: 6px;
+  padding: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.dialog-warning strong {
+  color: var(--warning);
+  display: block;
+  margin-bottom: 4px;
+}
+
+.dialog-warning p {
+  color: var(--muted);
+  margin: 0;
+}
+
+label small {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 2px;
 }
 
 @media (max-width: 980px) {
@@ -434,5 +664,23 @@ menu {
 
   .with-filter select {
     width: 100%;
+  }
+
+  .channel-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .channel-actions {
+    justify-content: flex-end;
+  }
+
+  .breakdown-table {
+    font-size: 11px;
+  }
+
+  .breakdown-table th,
+  .breakdown-table td {
+    padding: 4px 5px;
   }
 }

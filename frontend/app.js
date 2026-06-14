@@ -10,6 +10,12 @@ const money = new Intl.NumberFormat('zh-CN', {
   maximumFractionDigits: 0
 });
 
+const moneyPrecise = new Intl.NumberFormat('zh-CN', {
+  style: 'currency',
+  currency: 'CNY',
+  minimumFractionDigits: 2
+});
+
 const elements = {
   refreshBtn: document.querySelector('#refreshBtn'),
   venueSelect: document.querySelector('#venueSelect'),
@@ -18,6 +24,8 @@ const elements = {
   formMessage: document.querySelector('#formMessage'),
   performanceList: document.querySelector('#performanceList'),
   orderList: document.querySelector('#orderList'),
+  channelList: document.querySelector('#channelList'),
+  settlementList: document.querySelector('#settlementList'),
   totalPerformances: document.querySelector('#totalPerformances'),
   sellingCount: document.querySelector('#sellingCount'),
   revenue: document.querySelector('#revenue'),
@@ -66,6 +74,14 @@ function getBadgeClass(status) {
   return '';
 }
 
+function formatFeeValue(channel) {
+  if (!channel) return '—';
+  if (channel.feeType === 'rate') {
+    return (channel.feeValue * 100).toFixed(channel.feeValue % 1 === 0 ? 0 : 2) + '%';
+  }
+  return moneyPrecise.format(channel.feeValue) + '/张';
+}
+
 async function loadDashboard() {
   state.dashboard = await request('/api/dashboard');
   render();
@@ -94,6 +110,63 @@ function renderStatusOptions() {
   elements.statusFilter.value = current;
 }
 
+function renderChannelBreakdown(breakdown, isArchived) {
+  if (!breakdown || !breakdown.length) {
+    return '<div class="empty" style="padding:10px">暂无渠道数据</div>';
+  }
+  const totalGross = breakdown.reduce((sum, row) => sum + row.grossAmount, 0);
+  const totalFee = breakdown.reduce((sum, row) => sum + row.channelFee, 0);
+  const totalShare = breakdown.reduce((sum, row) => sum + row.platformShare, 0);
+  const totalTickets = breakdown.reduce((sum, row) => sum + (row.ticketCount || 0), 0);
+  const archivedBadge = isArchived
+    ? '<span class="archive-badge" title="结算归档数据，费率修改不影响此数据">已归档</span>'
+    : '<span class="preview-badge" title="预览数据，最终以结算时费率为准">预览</span>';
+
+  return `
+    <div class="breakdown-header">
+      <span>渠道分账明细 ${archivedBadge}</span>
+    </div>
+    <table class="breakdown-table">
+      <thead>
+        <tr>
+          <th>渠道</th>
+          <th>订单数</th>
+          <th>票数</th>
+          <th>总金额</th>
+          <th>费率</th>
+          <th>渠道手续费</th>
+          <th>应付渠道</th>
+          <th>平台留存</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${breakdown.map(row => `
+          <tr>
+            <td>${escapeHtml(row.channelName)}</td>
+            <td>${row.orderCount}</td>
+            <td>${row.ticketCount || 0}</td>
+            <td>${moneyPrecise.format(row.grossAmount)}</td>
+            <td>${row.feeType === 'rate' ? (row.feeValue * 100) + '%' : moneyPrecise.format(row.feeValue) + '/张'}</td>
+            <td>${moneyPrecise.format(row.channelFee)}</td>
+            <td>${moneyPrecise.format(row.channelPayable ?? (row.grossAmount - row.channelFee))}</td>
+            <td>${moneyPrecise.format(row.platformShare)}</td>
+          </tr>
+        `).join('')}
+        <tr class="breakdown-total">
+          <td><strong>合计</strong></td>
+          <td><strong>${breakdown.reduce((sum, row) => sum + row.orderCount, 0)}</strong></td>
+          <td><strong>${totalTickets}</strong></td>
+          <td><strong>${moneyPrecise.format(totalGross)}</strong></td>
+          <td></td>
+          <td><strong>${moneyPrecise.format(totalFee)}</strong></td>
+          <td><strong>${moneyPrecise.format(totalFee)}</strong></td>
+          <td><strong>${moneyPrecise.format(totalShare)}</strong></td>
+        </tr>
+      </tbody>
+    </table>
+  `;
+}
+
 function renderPerformances() {
   const performances = state.dashboard.performances.filter(item => {
     return state.statusFilter === 'all' || item.status === state.statusFilter;
@@ -104,7 +177,9 @@ function renderPerformances() {
     return;
   }
 
-  elements.performanceList.innerHTML = performances.map(item => `
+  elements.performanceList.innerHTML = performances.map(item => {
+    const hasBreakdown = item.channelBreakdown && item.channelBreakdown.length > 0;
+    return `
     <article class="performance-card">
       <div class="card-head">
         <div>
@@ -127,6 +202,12 @@ function renderPerformances() {
           <span class="ticket-pill">${escapeHtml(ticket.name)} ${money.format(ticket.price)} · ${ticket.sold}/${ticket.total}</span>
         `).join('')}
       </div>
+      ${hasBreakdown ? `
+        <details class="channel-details" ${item.settlementStatus === 'settled' ? 'open' : ''}>
+          <summary>渠道分账明细</summary>
+          ${renderChannelBreakdown(item.channelBreakdown, item.settlementStatus === 'settled')}
+        </details>
+      ` : ''}
       <div class="card-actions">
         <button class="primary-btn" data-action="sell" data-id="${item.id}">售票</button>
         <button class="secondary-btn" data-action="finish" data-id="${item.id}">结束</button>
@@ -134,7 +215,8 @@ function renderPerformances() {
         <button class="danger-btn" data-action="cancel" data-id="${item.id}">取消</button>
       </div>
     </article>
-  `).join('');
+  `;
+  }).join('');
 }
 
 function renderOrders() {
@@ -162,6 +244,68 @@ function renderOrders() {
   }).join('');
 }
 
+function renderChannels() {
+  const channels = state.dashboard.channels || [];
+  if (!channels.length) {
+    elements.channelList.innerHTML = '<div class="empty">暂无渠道</div>';
+    return;
+  }
+  elements.channelList.innerHTML = channels.map(ch => `
+    <article class="channel-card" data-channel-id="${ch.id}">
+      <div class="channel-info">
+        <strong>${escapeHtml(ch.name)}</strong>
+        <span class="channel-fee">${formatFeeValue(ch)}</span>
+        ${ch.note ? `<span class="channel-note">${escapeHtml(ch.note)}</span>` : ''}
+      </div>
+      <div class="channel-actions">
+        <button class="secondary-btn" data-action="edit-channel" data-id="${ch.id}">编辑</button>
+        <button class="danger-btn" data-action="delete-channel" data-id="${ch.id}">删除</button>
+      </div>
+    </article>
+  `).join('');
+}
+
+function renderSettlements() {
+  const settlements = state.dashboard.settlements || [];
+  if (!settlements.length) {
+    elements.settlementList.innerHTML = '<div class="empty">暂无结算记录</div>';
+    return;
+  }
+
+  const performances = state.dashboard.performances || [];
+  const getPerformance = (id) => performances.find(p => p.id === id);
+
+  elements.settlementList.innerHTML = settlements
+    .slice()
+    .sort((a, b) => String(b.settledAt).localeCompare(String(a.settledAt)))
+    .map(settlement => {
+      const performance = getPerformance(settlement.performanceId);
+      const breakdown = settlement.channelBreakdown || [];
+      return `
+        <article class="settlement-card">
+          <div class="settlement-head">
+            <div>
+              <h3>${escapeHtml(performance?.title || '未知场次')}</h3>
+              <p class="meta">
+                结算时间：${formatDateTime(settlement.settledAt)}<br />
+                ${settlement.note ? `备注：${escapeHtml(settlement.note)}` : ''}
+              </p>
+            </div>
+            <span class="badge done">已结算</span>
+          </div>
+          <div class="settle-summary">
+            <div class="settle-row"><span>票房总收入</span><strong>${moneyPrecise.format(settlement.grossRevenue)}</strong></div>
+            <div class="settle-row"><span>场租</span><strong>-${moneyPrecise.format(settlement.venueFee)}</strong></div>
+            <div class="settle-row"><span>服务费 (6%)</span><strong>-${moneyPrecise.format(settlement.serviceFee)}</strong></div>
+            <div class="settle-row"><span>渠道手续费合计</span><strong>-${moneyPrecise.format(settlement.totalChannelFee || 0)}</strong></div>
+            <div class="settle-row settle-total"><span>应付金额</span><strong>${moneyPrecise.format(settlement.payoutAmount)}</strong></div>
+          </div>
+          ${breakdown.length ? renderChannelBreakdown(breakdown, true) : ''}
+        </article>
+      `;
+    }).join('');
+}
+
 function render() {
   if (!state.dashboard) return;
   renderStats();
@@ -169,6 +313,8 @@ function render() {
   renderStatusOptions();
   renderPerformances();
   renderOrders();
+  renderChannels();
+  renderSettlements();
 }
 
 function getTicketTypes(formData) {
@@ -216,7 +362,12 @@ function findOrder(id) {
   return state.dashboard.orders.find(item => item.id === id);
 }
 
+function findChannel(id) {
+  return (state.dashboard.channels || []).find(item => item.id === id);
+}
+
 function openSellDialog(performance) {
+  const channels = state.dashboard.channels || [];
   state.pendingAction = async () => {
     const formData = new FormData(elements.actionForm);
     await request('/api/orders', {
@@ -251,11 +402,8 @@ function openSellDialog(performance) {
       </label>
       <label>
         渠道
-        <select name="channel">
-          <option>现场</option>
-          <option>小程序</option>
-          <option>合作方</option>
-          <option>电话预留</option>
+        <select name="channelId">
+          ${channels.map(ch => `<option value="${ch.id}">${escapeHtml(ch.name)}（${formatFeeValue(ch)}）</option>`).join('')}
         </select>
       </label>
     </div>
@@ -288,7 +436,19 @@ function openCheckinDialog(order) {
   elements.actionDialog.showModal();
 }
 
-function openSettleDialog(performance) {
+async function openSettleDialog(performance) {
+  let preview;
+  try {
+    preview = await request(`/api/performances/${performance.id}/settle-preview`);
+  } catch (error) {
+    alert('获取结算预览失败：' + error.message);
+    return;
+  }
+  if (preview.settled) {
+    alert('该场次已结算');
+    return;
+  }
+
   state.pendingAction = async () => {
     const formData = new FormData(elements.actionForm);
     await request(`/api/performances/${performance.id}/settle`, {
@@ -296,14 +456,25 @@ function openSettleDialog(performance) {
       body: JSON.stringify(Object.fromEntries(formData.entries()))
     });
   };
-  const venueFee = performance.venue?.baseRent || 0;
+  const breakdown = preview.channelBreakdown || [];
+  const totalChannelFee = preview.totalChannelFee || 0;
+
   elements.dialogTitle.textContent = '结算场次';
   elements.dialogBody.innerHTML = `
     <div class="dialog-fields">
+      <div class="settle-summary">
+        <div class="settle-row"><span>票房总收入</span><strong>${moneyPrecise.format(preview.grossRevenue)}</strong></div>
+        <div class="settle-row"><span>服务费 (6%)</span><strong>-${moneyPrecise.format(preview.serviceFee)}</strong></div>
+        <div class="settle-row"><span>渠道手续费合计</span><strong>-${moneyPrecise.format(totalChannelFee)}</strong></div>
+      </div>
+      ${breakdown.length ? renderChannelBreakdown(breakdown, false) : ''}
       <label>
         场租
-        <input name="venueFee" type="number" min="0" step="1" value="${venueFee}" required />
+        <input name="venueFee" type="number" min="0" step="1" value="${preview.venueFee}" required />
       </label>
+      <div class="settle-summary">
+        <div class="settle-row settle-total"><span>应付金额</span><strong>${moneyPrecise.format(preview.payoutAmount)}</strong></div>
+      </div>
       <label>
         结算备注
         <textarea name="note" rows="3" placeholder="扣费、补贴或线下约定"></textarea>
@@ -311,6 +482,76 @@ function openSettleDialog(performance) {
     </div>
   `;
   elements.actionDialog.showModal();
+}
+
+function openChannelDialog(existing) {
+  const isEdit = !!existing;
+  state.pendingAction = async () => {
+    const formData = new FormData(elements.actionForm);
+    const payload = Object.fromEntries(formData.entries());
+    payload.feeValue = Number(payload.feeValue);
+    let result;
+    if (isEdit) {
+      result = await request(`/api/channels/${existing.id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      });
+    } else {
+      result = await request('/api/channels', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+    }
+    if (result && result.feeChanged && result.affectedPerformances && result.affectedPerformances.length > 0) {
+      const perfList = result.affectedPerformances.map(p => `· ${escapeHtml(p.title)}`).join('\n');
+      alert(`费率已更新。\n\n以下未结算场次将使用新费率计算：\n${perfList}\n\n已归档的结算记录不受影响。`);
+    } else if (result && result.feeChanged) {
+      alert('费率已更新。当前没有受影响的未结算场次。\n\n已归档的结算记录不受影响。');
+    }
+  };
+  elements.dialogTitle.textContent = isEdit ? '编辑渠道' : '新增渠道';
+  const warning = isEdit
+    ? `<div class="dialog-warning">
+        <strong>⚠️ 费率变更说明</strong>
+        <p>修改费率后，仅<strong>未结算场次</strong>会使用新费率重新计算。<br />
+        已完成结算归档的记录将<strong>保留原始拆分结果</strong>，不受影响。</p>
+      </div>`
+    : '';
+  elements.dialogBody.innerHTML = `
+    <div class="dialog-fields">
+      ${warning}
+      <label>
+        渠道名称
+        <input name="name" required placeholder="例如：猫眼" value="${isEdit ? escapeHtml(existing.name) : ''}" />
+      </label>
+      <label>
+        费率类型
+        <select name="feeType">
+          <option value="rate" ${isEdit && existing.feeType === 'rate' ? 'selected' : ''}>比例费率（按金额百分比）</option>
+          <option value="fixed" ${isEdit && existing.feeType === 'fixed' ? 'selected' : ''}>固定费用（按每张票）</option>
+        </select>
+      </label>
+      <label>
+        费率值
+        <input name="feeValue" type="number" min="0" step="0.01" value="${isEdit ? existing.feeValue : 0}" required />
+        <small>比例填小数，如 0.08 表示 8%；固定填单张票手续费金额</small>
+      </label>
+      <label>
+        备注
+        <input name="note" placeholder="渠道说明" value="${isEdit ? escapeHtml(existing.note || '') : ''}" />
+      </label>
+    </div>
+  `;
+  elements.actionDialog.showModal();
+}
+
+async function deleteChannel(channelId) {
+  try {
+    await request(`/api/channels/${channelId}`, { method: 'DELETE' });
+    await loadDashboard();
+  } catch (error) {
+    alert(error.message);
+  }
 }
 
 async function setPerformanceStatus(performanceId, status) {
@@ -344,6 +585,25 @@ async function handleListClick(event) {
   }
 }
 
+async function handleChannelClick(event) {
+  const button = event.target.closest('button[data-action]');
+  if (!button || button.disabled) return;
+  const action = button.dataset.action;
+  const id = button.dataset.id;
+
+  if (action === 'add-channel') {
+    openChannelDialog(null);
+  }
+  if (action === 'edit-channel') {
+    openChannelDialog(findChannel(id));
+  }
+  if (action === 'delete-channel') {
+    if (confirm('确认删除该渠道？已有订单的渠道无法删除。')) {
+      await deleteChannel(id);
+    }
+  }
+}
+
 async function handleDialogSubmit(event) {
   event.preventDefault();
   if (!state.pendingAction) return;
@@ -365,6 +625,8 @@ elements.statusFilter.addEventListener('change', event => {
 });
 elements.performanceList.addEventListener('click', handleListClick);
 elements.orderList.addEventListener('click', handleListClick);
+elements.channelList.addEventListener('click', handleChannelClick);
+document.querySelector('.channel-section')?.addEventListener('click', handleChannelClick);
 elements.actionForm.addEventListener('submit', handleDialogSubmit);
 
 loadDashboard().catch(error => {

@@ -105,6 +105,14 @@
             <button class="primary-btn wide" type="submit">保存排期</button>
             <p class="form-message wide" id="formMessage" role="status"></p>
           </form>
+
+          <div class="channel-section">
+            <div class="panel-heading">
+              <h2>渠道费率配置</h2>
+              <button class="primary-btn" data-action="add-channel">新增渠道</button>
+            </div>
+            <div id="channelList" class="channel-list"></div>
+          </div>
         </aside>
 
         <section class="main-column">
@@ -123,6 +131,13 @@
               <h2>最近订单</h2>
             </div>
             <div id="orderList" class="order-list"></div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-heading">
+              <h2>结算报告</h2>
+            </div>
+            <div id="settlementList" class="settlement-list"></div>
           </section>
         </section>
       </section>

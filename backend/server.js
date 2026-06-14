@@ -13,6 +13,12 @@ const defaultStore = {
     { id: 'ven-livehall', name: '小厅 Livehouse', type: '演出厅', capacity: 220, baseRent: 2600, manager: '唐若琳' },
     { id: 'ven-gallery', name: '白墙展厅', type: '展览空间', capacity: 80, baseRent: 1200, manager: '梁知行' }
   ],
+  channels: [
+    { id: 'cha-onsite', name: '现场', feeType: 'rate', feeValue: 0, note: '线下现场售票，无渠道手续费' },
+    { id: 'cha-miniapp', name: '小程序', feeType: 'rate', feeValue: 0.02, note: '自有小程序渠道，手续费 2%' },
+    { id: 'cha-partner', name: '合作方', feeType: 'rate', feeValue: 0.08, note: '第三方合作渠道，手续费 8%' },
+    { id: 'cha-phone', name: '电话预留', feeType: 'fixed', feeValue: 2, note: '电话预留渠道，每单固定 2 元' }
+  ],
   performances: [],
   orders: [],
   settlements: []
@@ -34,9 +40,66 @@ function ensureStore() {
   }
 }
 
+function migrateStore(store) {
+  let changed = false;
+
+  for (const order of store.orders) {
+    if (!order.channelId && order.channel) {
+      const channel = store.channels.find(ch => ch.name === order.channel);
+      if (channel) {
+        order.channelId = channel.id;
+        changed = true;
+      }
+    }
+  }
+
+  for (const settlement of store.settlements) {
+    if (settlement.channelBreakdown) {
+      for (const entry of settlement.channelBreakdown) {
+        if (!entry.channelId && entry.channelName) {
+          const channel = store.channels.find(ch => ch.name === entry.channelName);
+          if (channel) {
+            entry.channelId = channel.id;
+            changed = true;
+          }
+        }
+        if (entry.ticketCount === undefined) {
+          entry.ticketCount = entry.orderCount || 0;
+          changed = true;
+        }
+        if (entry.channelPayable === undefined) {
+          entry.channelPayable = entry.channelFee || 0;
+          changed = true;
+        }
+        if (entry.channelPayable !== entry.channelFee) {
+          const expected = Math.round((entry.channelFee || 0) * 100) / 100;
+          const actual = Math.round(entry.channelPayable * 100) / 100;
+          if (actual !== expected) {
+            entry.channelPayable = expected;
+            changed = true;
+          }
+        }
+        if (!entry.channelName && entry.channelId) {
+          const channel = store.channels.find(ch => ch.id === entry.channelId);
+          if (channel) {
+            entry.channelName = channel.name;
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+
+  if (changed) {
+    writeStore(store);
+  }
+  return store;
+}
+
 function readStore() {
   ensureStore();
-  return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+  const store = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+  return migrateStore(store);
 }
 
 function writeStore(store) {
@@ -92,6 +155,33 @@ function asNumber(value, fallback = 0) {
   return Number.isFinite(number) ? number : fallback;
 }
 
+function validateChannelData(channel) {
+  const errors = [];
+  if (!channel || typeof channel !== 'object') {
+    errors.push('渠道数据格式不正确');
+    return errors;
+  }
+  if (!channel.id || typeof channel.id !== 'string') {
+    errors.push('渠道ID格式不正确');
+  }
+  if (!channel.name || typeof channel.name !== 'string' || !channel.name.trim()) {
+    errors.push('渠道名称不能为空');
+  }
+  if (!['rate', 'fixed'].includes(channel.feeType)) {
+    errors.push('费率类型必须是 rate 或 fixed');
+  }
+  if (typeof channel.feeValue !== 'number' || !Number.isFinite(channel.feeValue)) {
+    errors.push('费率值必须是数字');
+  }
+  if (channel.feeType === 'rate' && (channel.feeValue < 0 || channel.feeValue > 1)) {
+    errors.push('比例费率必须在 0 到 1 之间');
+  }
+  if (channel.feeType === 'fixed' && channel.feeValue < 0) {
+    errors.push('固定费用不能为负数');
+  }
+  return errors;
+}
+
 function overlaps(leftStart, leftEnd, rightStart, rightEnd) {
   return new Date(leftStart) < new Date(rightEnd) && new Date(rightStart) < new Date(leftEnd);
 }
@@ -139,6 +229,9 @@ function buildPerformanceView(store, performance) {
     revenue,
     remaining: Math.max(0, ticketTotal - soldTotal),
     orders,
+    channelBreakdown: performance.settlementStatus === 'settled' && settlement?.channelBreakdown
+      ? settlement.channelBreakdown
+      : buildChannelBreakdown(store, performance.id),
     settlement
   };
 }
@@ -159,6 +252,7 @@ function getDashboard(store) {
       pendingCheckin
     },
     venues: store.venues,
+    channels: listChannels(store),
     statuses: statusLabels,
     performances,
     activePerformances: active,
@@ -237,7 +331,7 @@ function createPerformance(store, payload) {
 }
 
 function createOrder(store, payload) {
-  requireFields(payload, ['performanceId', 'ticketTypeId', 'buyerName', 'buyerPhone', 'channel', 'quantity']);
+  requireFields(payload, ['performanceId', 'ticketTypeId', 'buyerName', 'buyerPhone', 'channelId', 'quantity']);
   const performance = store.performances.find(item => item.id === payload.performanceId);
   if (!performance) {
     throw new Error('场次不存在');
@@ -248,6 +342,10 @@ function createOrder(store, payload) {
   const ticketType = performance.ticketTypes.find(item => item.id === payload.ticketTypeId);
   if (!ticketType) {
     throw new Error('票种不存在');
+  }
+  const channel = getChannel(store, payload.channelId);
+  if (!channel) {
+    throw new Error('渠道不存在');
   }
   const quantity = Math.max(1, Math.floor(asNumber(payload.quantity, 1)));
   const available = ticketType.total - ticketType.sold;
@@ -267,7 +365,10 @@ function createOrder(store, payload) {
     ticketTypeId: ticketType.id,
     buyerName: payload.buyerName.trim(),
     buyerPhone: payload.buyerPhone.trim(),
-    channel: payload.channel.trim(),
+    channelId: channel.id,
+    channel: channel.name,
+    channelFeeType: channel.feeType,
+    channelFeeValue: channel.feeValue,
     quantity,
     checkedIn: 0,
     amount: ticketType.price * quantity,
@@ -323,6 +424,184 @@ function updatePerformanceStatus(store, performanceId, payload) {
   return buildPerformanceView(store, performance);
 }
 
+function getChannel(store, channelId) {
+  return store.channels.find(item => item.id === channelId);
+}
+
+function listChannels(store) {
+  return store.channels
+    .slice()
+    .filter(channel => {
+      const errors = validateChannelData(channel);
+      if (errors.length > 0) {
+        console.warn('渠道数据校验失败，已过滤:', channel.id, errors);
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+}
+
+function createChannel(store, payload) {
+  requireFields(payload, ['name', 'feeType']);
+  const name = String(payload.name || '').trim();
+  const feeType = String(payload.feeType || '').trim();
+  if (!['rate', 'fixed'].includes(feeType)) {
+    throw new Error('费率类型不正确，只能是 rate 或 fixed');
+  }
+  const feeValue = asNumber(payload.feeValue, 0);
+  if (feeType === 'rate' && (feeValue < 0 || feeValue > 1)) {
+    throw new Error('比例费率必须在 0 到 1 之间');
+  }
+  if (feeType === 'fixed' && feeValue < 0) {
+    throw new Error('固定费用不能为负数');
+  }
+  if (store.channels.some(item => item.name === name)) {
+    throw new Error('渠道名称已存在');
+  }
+
+  const channel = {
+    id: `cha-${randomUUID()}`,
+    name,
+    feeType,
+    feeValue,
+    note: String(payload.note || '').trim()
+  };
+  store.channels.push(channel);
+  return channel;
+}
+
+function updateChannel(store, channelId, payload) {
+  const channel = getChannel(store, channelId);
+  if (!channel) {
+    throw new Error('渠道不存在');
+  }
+  const name = String(payload.name || channel.name).trim();
+  const feeType = String(payload.feeType || channel.feeType).trim();
+  if (!['rate', 'fixed'].includes(feeType)) {
+    throw new Error('费率类型不正确');
+  }
+  const feeValue = payload.feeValue !== undefined ? asNumber(payload.feeValue, 0) : channel.feeValue;
+  if (feeType === 'rate' && (feeValue < 0 || feeValue > 1)) {
+    throw new Error('比例费率必须在 0 到 1 之间');
+  }
+  if (feeType === 'fixed' && feeValue < 0) {
+    throw new Error('固定费用不能为负数');
+  }
+  if (name !== channel.name && store.channels.some(item => item.name === name && item.id !== channelId)) {
+    throw new Error('渠道名称已存在');
+  }
+
+  if (name !== channel.name) {
+    const unsettledExists = store.orders.some(order => {
+      if (order.channelId !== channel.id && order.channel !== channel.name) return false;
+      const performance = store.performances.find(p => p.id === order.performanceId);
+      return performance && performance.settlementStatus !== 'settled';
+    });
+    if (unsettledExists) {
+      throw new Error('该渠道存在未结算订单，不能修改渠道名称');
+    }
+  }
+
+  const feeChanged = feeType !== channel.feeType || feeValue !== channel.feeValue;
+
+  const affectedPerformances = [];
+  if (feeChanged) {
+    const channelOrders = store.orders.filter(order =>
+      (order.channelId === channel.id || order.channel === channel.name) && order.status === 'paid'
+    );
+    const performanceIds = new Set(channelOrders.map(o => o.performanceId));
+    for (const pid of performanceIds) {
+      const performance = store.performances.find(p => p.id === pid);
+      if (performance && performance.settlementStatus !== 'settled') {
+        affectedPerformances.push({
+          id: performance.id,
+          title: performance.title,
+          status: performance.status
+        });
+      }
+    }
+  }
+
+  channel.name = name;
+  channel.feeType = feeType;
+  channel.feeValue = feeValue;
+  if (payload.note !== undefined) {
+    channel.note = String(payload.note || '').trim();
+  }
+
+  return {
+    ...channel,
+    feeChanged,
+    affectedPerformances
+  };
+}
+
+function deleteChannel(store, channelId) {
+  const index = store.channels.findIndex(item => item.id === channelId);
+  if (index < 0) {
+    throw new Error('渠道不存在');
+  }
+  const channel = store.channels[index];
+  const hasOrders = store.orders.some(item => item.channelId === channel.id || item.channel === channel.name);
+  if (hasOrders) {
+    throw new Error('该渠道已有订单记录，无法删除');
+  }
+  store.channels.splice(index, 1);
+  return { deleted: true };
+}
+
+function calcChannelFee(channel, amount, ticketCount) {
+  if (!channel) return 0;
+  if (channel.feeType === 'rate') {
+    return Math.round(amount * channel.feeValue * 100) / 100;
+  }
+  return Math.round(channel.feeValue * ticketCount * 100) / 100;
+}
+
+function buildChannelBreakdown(store, performanceId) {
+  const orders = store.orders.filter(item => item.performanceId === performanceId && item.status === 'paid');
+  const byChannel = new Map();
+
+  for (const order of orders) {
+    const key = order.channelId || order.channel;
+    if (!byChannel.has(key)) {
+      byChannel.set(key, {
+        channelId: key,
+        channelName: order.channel,
+        orderCount: 0,
+        ticketCount: 0,
+        grossAmount: 0
+      });
+    }
+    const entry = byChannel.get(key);
+    entry.orderCount += 1;
+    entry.ticketCount += order.quantity;
+    entry.grossAmount = Math.round((entry.grossAmount + order.amount) * 100) / 100;
+  }
+
+  const breakdown = [];
+  for (const entry of byChannel.values()) {
+    const channel = entry.channelId
+      ? getChannel(store, entry.channelId)
+      : store.channels.find(item => item.name === entry.channelName);
+    const channelFee = calcChannelFee(channel, entry.grossAmount, entry.ticketCount);
+    const snapshot = channel
+      ? { channelId: channel.id, channelName: channel.name, feeType: channel.feeType, feeValue: channel.feeValue }
+      : { channelName: entry.channelName, feeType: 'rate', feeValue: 0 };
+
+    breakdown.push({
+      ...entry,
+      ...snapshot,
+      channelFee,
+      platformShare: Math.round((entry.grossAmount - channelFee) * 100) / 100,
+      channelPayable: Math.round(channelFee * 100) / 100
+    });
+  }
+
+  return breakdown.sort((a, b) => b.grossAmount - a.grossAmount);
+}
+
 function settlePerformance(store, performanceId, payload) {
   const performance = store.performances.find(item => item.id === performanceId);
   if (!performance) {
@@ -338,8 +617,12 @@ function settlePerformance(store, performanceId, payload) {
     .filter(item => item.performanceId === performance.id && item.status === 'paid')
     .reduce((sum, item) => sum + item.amount, 0);
   const venueFee = asNumber(payload.venueFee, venue?.baseRent || 0);
+
+  const channelBreakdown = buildChannelBreakdown(store, performance.id);
+  const totalChannelFee = channelBreakdown.reduce((sum, item) => sum + item.channelFee, 0);
+
   const serviceFee = Math.round(grossRevenue * 0.06);
-  const payoutAmount = Math.max(0, grossRevenue - venueFee - serviceFee);
+  const payoutAmount = Math.max(0, grossRevenue - venueFee - serviceFee - totalChannelFee);
 
   const settlement = {
     id: `set-${randomUUID()}`,
@@ -347,6 +630,8 @@ function settlePerformance(store, performanceId, payload) {
     grossRevenue,
     venueFee,
     serviceFee,
+    totalChannelFee: Math.round(totalChannelFee * 100) / 100,
+    channelBreakdown,
     payoutAmount,
     status: 'settled',
     note: String(payload.note || '').trim(),
@@ -397,6 +682,37 @@ async function handleApi(req, res) {
       return;
     }
 
+    if (req.method === 'GET' && url.pathname === '/api/channels') {
+      sendJson(res, 200, listChannels(store));
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/channels') {
+      const payload = await readBody(req);
+      const channel = createChannel(store, payload);
+      writeStore(store);
+      sendJson(res, 201, channel);
+      return;
+    }
+
+    const channelMatch = url.pathname.match(/^\/api\/channels\/([^/]+)$/);
+    if (channelMatch) {
+      const channelId = channelMatch[1];
+      if (req.method === 'PUT') {
+        const payload = await readBody(req);
+        const channel = updateChannel(store, channelId, payload);
+        writeStore(store);
+        sendJson(res, 200, channel);
+        return;
+      }
+      if (req.method === 'DELETE') {
+        deleteChannel(store, channelId);
+        writeStore(store);
+        sendJson(res, 200, { deleted: true });
+        return;
+      }
+    }
+
     if (req.method === 'POST' && url.pathname === '/api/performances') {
       const payload = await readBody(req);
       const performance = createPerformance(store, payload);
@@ -428,6 +744,39 @@ async function handleApi(req, res) {
       const order = checkInOrder(store, checkinMatch[1], payload);
       writeStore(store);
       sendJson(res, 200, order);
+      return;
+    }
+
+    const settlePreviewMatch = url.pathname.match(/^\/api\/performances\/([^/]+)\/settle-preview$/);
+    if (req.method === 'GET' && settlePreviewMatch) {
+      const performance = store.performances.find(item => item.id === settlePreviewMatch[1]);
+      if (!performance) {
+        sendError(res, 404, '场次不存在');
+        return;
+      }
+      const existing = store.settlements.find(item => item.performanceId === performance.id);
+      if (existing) {
+        sendJson(res, 200, { settled: true, settlement: existing });
+        return;
+      }
+      const venue = getVenue(store, performance.venueId);
+      const grossRevenue = store.orders
+        .filter(item => item.performanceId === performance.id && item.status === 'paid')
+        .reduce((sum, item) => sum + item.amount, 0);
+      const channelBreakdown = buildChannelBreakdown(store, performance.id);
+      const totalChannelFee = channelBreakdown.reduce((sum, item) => sum + item.channelFee, 0);
+      const serviceFee = Math.round(grossRevenue * 0.06);
+      const venueFee = venue?.baseRent || 0;
+      const payoutAmount = Math.max(0, grossRevenue - venueFee - serviceFee - totalChannelFee);
+      sendJson(res, 200, {
+        settled: false,
+        grossRevenue,
+        venueFee,
+        serviceFee,
+        totalChannelFee: Math.round(totalChannelFee * 100) / 100,
+        channelBreakdown,
+        payoutAmount
+      });
       return;
     }
 
